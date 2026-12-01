@@ -4,7 +4,7 @@
 **Name**: Agus Setyawan
 
 ## Plugin Information
-- **Plugin Name**: slims-member-area-card
+- **Plugin Name**: member-area-card-slims
 - **Author**: Agus Setyawan
 - **SLiMS Version**: 9.5.1
 
