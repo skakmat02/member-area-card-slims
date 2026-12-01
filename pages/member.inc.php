@@ -111,11 +111,8 @@ if (isset($_POST['logMeIn']) && !$is_member_login) {
         }
         if ($logon->valid($dbs)) {
             utility::writeLogs($dbs, 'member', $username, 'Login', sprintf(__('Login success for member %s from address %s'),$username,ip()));
-            if (isset($_GET['destination']) && filter_var($_GET['destination'], FILTER_VALIDATE_URL)) {
-                header("location:" . $_GET['destination']);
-            } else {
-                header('Location: index.php?p=member');
-            }
+            // Never redirect a successful login to a user-supplied external URL.
+            header('Location: index.php?p=member');
             exit();
         } else {
             utility::writeLogs($dbs, 'member', $username, 'Login', sprintf(__('Login FAILED for member %s from address %s'),$username,ip()));
@@ -199,11 +196,25 @@ if (isset($_POST['clear_biblio'])) {
 
 if ($is_member_login) :
 
-    if (filter_var($_SESSION['m_image'], FILTER_VALIDATE_URL)) {
-        $member_image_url = $_SESSION['m_image'];
+    // Refresh the photo from the database because the login session can contain
+    // an old image value when librarians update a member photo from admin.
+    $member_image_value = $_SESSION['m_image'] ?? '';
+    $member_image_q = $dbs->query(
+        "SELECT member_image FROM member WHERE member_id = '" .
+        $dbs->escape_string($_SESSION['mid']) . "' LIMIT 1"
+    );
+    if ($member_image_q && ($member_image_data = $member_image_q->fetch_assoc())) {
+        $member_image_value = trim((string) ($member_image_data['member_image'] ?? ''));
+        $_SESSION['m_image'] = $member_image_value;
+    }
+
+    if (filter_var($member_image_value, FILTER_VALIDATE_URL)) {
+        $member_image_url = $member_image_value;
     } else {
-        $member_image = $_SESSION['m_image'] && file_exists(IMGBS . 'persons/' . $_SESSION['m_image']) ? $_SESSION['m_image'] : 'person.png';
-        $member_image_url = './images/persons/' . $member_image;
+        $member_image = $member_image_value !== '' && file_exists(IMGBS . 'persons/' . basename($member_image_value))
+            ? basename($member_image_value)
+            : 'person.png';
+        $member_image_url = SWB . 'images/persons/' . rawurlencode($member_image);
     }
 
     // require file
@@ -1139,6 +1150,15 @@ if ($is_member_login) :
 
                             // Jika form usulan baru dikirimkan
                             if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_usulan'])) {
+                                if (!\Volnix\CSRF\CSRF::validate($_POST)) {
+                                    $_SESSION['info'] = [
+                                        'status' => 'danger',
+                                        'data' => 'Sesi formulir tidak valid atau sudah kedaluwarsa. Silakan coba lagi.'
+                                    ];
+                                    header('Location: ?p=member&sec=usul_buku');
+                                    exit();
+                                }
+
                                 $nama_lengkap = $_SESSION['m_name'];
                                 $nomor_anggota = $_SESSION['mid'];
                                 $institution = $_SESSION['m_institution'];
@@ -1149,8 +1169,14 @@ if ($is_member_login) :
                                 $tahun_terbit = $tahun_terbit !== '' ? $tahun_terbit : null;
                                 $penerbit = trim($_POST['penerbit'] ?? '');
                                 $isbn = trim($_POST['isbn'] ?? '');
-                                $kategori = isset($_POST['kategori']) ? implode(', ', $_POST['kategori']) : '';
-                                $format = isset($_POST['format']) ? implode(', ', $_POST['format']) : '';
+                                $allowed_categories = ['Fiksi', 'Non-Fiksi', 'Buku Pelajaran', 'Referensi', 'Lainnya'];
+                                $allowed_formats = ['Buku Cetak', 'Buku Digital (e-Book)', 'Audio Book'];
+                                $posted_categories = isset($_POST['kategori']) && is_array($_POST['kategori'])
+                                    ? array_filter($_POST['kategori'], 'is_string') : [];
+                                $posted_formats = isset($_POST['format']) && is_array($_POST['format'])
+                                    ? array_filter($_POST['format'], 'is_string') : [];
+                                $kategori = implode(', ', array_values(array_intersect($allowed_categories, $posted_categories)));
+                                $format = implode(', ', array_values(array_intersect($allowed_formats, $posted_formats)));
                                 $bahasa = trim($_POST['bahasa'] ?? '');
                                 $harga = trim($_POST['harga'] ?? '');
                                 $tautan = trim($_POST['tautan'] ?? '');
@@ -1180,7 +1206,8 @@ if ($is_member_login) :
                                     header('Location: ?p=member&sec=usul_buku');
                                     exit();
                                 }
-                                if (!filter_var($tautan, FILTER_VALIDATE_URL)) {
+                                $url_scheme = strtolower((string) parse_url($tautan, PHP_URL_SCHEME));
+                                if (!filter_var($tautan, FILTER_VALIDATE_URL) || !in_array($url_scheme, ['http', 'https'], true)) {
                                     $_SESSION['info'] = [
                                         'status' => 'danger',
                                         'data' => 'Tautan buku harus berupa alamat URL yang valid, misalnya https://example.com/buku.'
@@ -1188,13 +1215,32 @@ if ($is_member_login) :
                                     header('Location: ?p=member&sec=usul_buku');
                                     exit();
                                 }
+                                $length_limits = [
+                                    'Judul buku' => [$judul_buku, 255],
+                                    'Pengarang' => [$pengarang, 255],
+                                    'Penerbit' => [$penerbit, 255],
+                                    'ISBN' => [$isbn, 20],
+                                    'Bahasa' => [$bahasa, 50],
+                                    'Harga' => [$harga, 50]
+                                ];
+                                foreach ($length_limits as $field_name => $limit_data) {
+                                    $value_length = function_exists('mb_strlen') ? mb_strlen($limit_data[0]) : strlen($limit_data[0]);
+                                    if ($value_length > $limit_data[1]) {
+                                        $_SESSION['info'] = [
+                                            'status' => 'danger',
+                                            'data' => $field_name . ' terlalu panjang (maksimal ' . $limit_data[1] . ' karakter).'
+                                        ];
+                                        header('Location: ?p=member&sec=usul_buku');
+                                        exit();
+                                    }
+                                }
 
                                 // Cek apakah sedang melakukan edit
                                 if (isset($_POST['edit_id']) && !empty($_POST['edit_id'])) {
                                     $edit_id = intval($_POST['edit_id']);
                                     $sql = "UPDATE `usulan_buku`
                                             SET `judul_buku` = ?, `pengarang` = ?, `tahun_terbit` = ?, `penerbit` = ?, `isbn` = ?, `kategori` = ?, `format` = ?, `bahasa` = ?, `harga` = ?, `tautan` = ?, `alasan` = ?
-                                            WHERE `id` = ? AND `nomor_anggota` = ?";
+                                            WHERE `id` = ? AND `nomor_anggota` = ? AND (`tanggapan` IS NULL OR `tanggapan` = '')";
                                     $params = [
                                         $judul_buku, $pengarang, $tahun_terbit, $penerbit, $isbn, $kategori, $format, $bahasa, $harga, $tautan, $alasan, $edit_id, $nomor_anggota
                                     ];
@@ -1216,8 +1262,10 @@ if ($is_member_login) :
                                         $error_info = $stmt ? $stmt->errorInfo() : [];
                                         throw new RuntimeException($error_info[2] ?? 'Query database tidak berhasil dijalankan.');
                                     }
-                                    if (!isset($edit_id) && $stmt->rowCount() < 1) {
-                                        throw new RuntimeException('Database tidak menambahkan baris usulan buku.');
+                                    if ($stmt->rowCount() < 1) {
+                                        throw new RuntimeException(isset($edit_id)
+                                            ? 'Usulan tidak ditemukan, sudah ditanggapi, atau tidak mengalami perubahan.'
+                                            : 'Database tidak menambahkan baris usulan buku.');
                                     }
                                     $_SESSION['info'] = [
                                         'status' => 'success',
@@ -1235,14 +1283,27 @@ if ($is_member_login) :
                                 exit();
                             }
 
-                            // Jika pengguna ingin menghapus usulan
-                            if (isset($_GET['delete_id'])) {
-                                $delete_id = intval($_GET['delete_id']);
+                            // Penghapusan harus melalui POST dan dilindungi CSRF.
+                            if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_usulan'], $_POST['delete_id'])) {
+                                if (!\Volnix\CSRF\CSRF::validate($_POST)) {
+                                    $_SESSION['info'] = [
+                                        'status' => 'danger',
+                                        'data' => 'Sesi formulir tidak valid atau sudah kedaluwarsa. Silakan coba lagi.'
+                                    ];
+                                    header('Location: ?p=member&sec=usul_buku');
+                                    exit();
+                                }
+                                $delete_id = filter_var($_POST['delete_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
                                 $nomor_anggota = $_SESSION['mid'];
-                                $sql = "DELETE FROM usulan_buku WHERE id = ? AND nomor_anggota = ?";
+                                $sql = "DELETE FROM usulan_buku WHERE id = ? AND nomor_anggota = ? AND (tanggapan IS NULL OR tanggapan = '')";
                                 try {
+                                    if ($delete_id === false) {
+                                        throw new RuntimeException('ID usulan tidak valid.');
+                                    }
                                     $stmt = DB::getInstance()->prepare($sql);
-                                    $stmt->execute([$delete_id, $nomor_anggota]);
+                                    if (!$stmt || !$stmt->execute([$delete_id, $nomor_anggota]) || $stmt->rowCount() < 1) {
+                                        throw new RuntimeException('Usulan tidak ditemukan, bukan milik anggota, atau sudah ditanggapi.');
+                                    }
                                     $_SESSION['info'] = [
                                         'status' => 'success',
                                         'data' => 'Usulan buku berhasil dihapus.'
@@ -1268,7 +1329,7 @@ if ($is_member_login) :
                                 if (isset($_GET['edit_id'])) {
                                     $edit_id = intval($_GET['edit_id']);
                                     $nomor_anggota = $_SESSION['mid'];
-                                    $sql = "SELECT * FROM usulan_buku WHERE id = ? AND nomor_anggota = ?";
+                                    $sql = "SELECT * FROM usulan_buku WHERE id = ? AND nomor_anggota = ? AND (tanggapan IS NULL OR tanggapan = '')";
                                     try {
                                         $stmt = DB::getInstance()->prepare($sql);
                                         $stmt->execute([$edit_id, $nomor_anggota]);
@@ -1280,6 +1341,7 @@ if ($is_member_login) :
                                 }
 
                                 echo '<form id="book-suggestion-form" method="POST" action="?p=member&sec=usul_buku">';
+                                echo \Volnix\CSRF\CSRF::getHiddenInputString();
                             if ($edit_data) {
                                 echo '<input type="hidden" name="edit_id" value="' . htmlspecialchars($edit_data['id']) . '">';
                             }
@@ -1289,12 +1351,12 @@ if ($is_member_login) :
                                 // Kolom pertama dan kedua
                                 echo '<div class="form-group">';
                                 echo '<label>Judul Buku: <span aria-hidden="true">*</span></label>';
-                                echo '<input type="text" name="judul_buku" class="form-control" value="' . htmlspecialchars($edit_data['judul_buku'] ?? '') . '" required>';
+                                echo '<input type="text" name="judul_buku" class="form-control" maxlength="255" value="' . htmlspecialchars($edit_data['judul_buku'] ?? '') . '" required>';
                                 echo '</div>';
 
                                 echo '<div class="form-group">';
                                 echo '<label>Pengarang: <span aria-hidden="true">*</span></label>';
-                                echo '<input type="text" name="pengarang" class="form-control" value="' . htmlspecialchars($edit_data['pengarang'] ?? '') . '" required>';
+                                echo '<input type="text" name="pengarang" class="form-control" maxlength="255" value="' . htmlspecialchars($edit_data['pengarang'] ?? '') . '" required>';
                                 echo '</div>';
 
                                 // Kolom ketiga dan keempat
@@ -1305,13 +1367,13 @@ if ($is_member_login) :
 
                                 echo '<div class="form-group">';
                                 echo '<label>Penerbit: <span aria-hidden="true">*</span></label>';
-                                echo '<input type="text" name="penerbit" class="form-control" value="' . htmlspecialchars($edit_data['penerbit'] ?? '') . '" required>';
+                                echo '<input type="text" name="penerbit" class="form-control" maxlength="255" value="' . htmlspecialchars($edit_data['penerbit'] ?? '') . '" required>';
                                 echo '</div>';
 
                                 // Kolom kelima dan keenam
                                 echo '<div class="form-group">';
                                 echo '<label>ISBN: <span aria-hidden="true">*</span></label>';
-                                echo '<input type="text" name="isbn" class="form-control" value="' . htmlspecialchars($edit_data['isbn'] ?? '') . '" required>';
+                                echo '<input type="text" name="isbn" class="form-control" maxlength="20" value="' . htmlspecialchars($edit_data['isbn'] ?? '') . '" required>';
                                 echo '</div>';
 
                                 echo '<div class="form-group">';
@@ -1336,12 +1398,12 @@ if ($is_member_login) :
                                 // Kolom ketujuh dan kedelapan
                                 echo '<div class="form-group">';
                                 echo '<label>Bahasa: <span aria-hidden="true">*</span></label>';
-                                echo '<input type="text" name="bahasa" class="form-control" value="' . htmlspecialchars($edit_data['bahasa'] ?? '') . '" required>';
+                                echo '<input type="text" name="bahasa" class="form-control" maxlength="50" value="' . htmlspecialchars($edit_data['bahasa'] ?? '') . '" required>';
                                 echo '</div>';
 
                                 echo '<div class="form-group">';
                                 echo '<label>Harga: <span aria-hidden="true">*</span></label>';
-                                echo '<input type="text" name="harga" class="form-control" value="' . htmlspecialchars($edit_data['harga'] ?? '') . '" required>';
+                                echo '<input type="text" name="harga" class="form-control" maxlength="50" value="' . htmlspecialchars($edit_data['harga'] ?? '') . '" required>';
                                 echo '</div>';
 
                                 // Kolom kesembilan (full-width)
@@ -1414,8 +1476,12 @@ if ($is_member_login) :
                                         
                                         // Periksa apakah kolom "tanggapan" sudah terisi
                                         if (empty($usulan['tanggapan'])) {
-                                            echo '<a href="?p=member&sec=usul_buku&edit_id=' . $usulan['id'] . '" class="btn btn-warning btn-sm">Edit</a> ';
-                                            echo '<a href="?p=member&sec=usul_buku&delete_id=' . $usulan['id'] . '" class="btn btn-danger btn-sm" onclick="return confirm(\'Yakin ingin menghapus?\')">Delete</a>';
+                                            echo '<a href="?p=member&sec=usul_buku&edit_id=' . (int) $usulan['id'] . '" class="btn btn-warning btn-sm">Edit</a> ';
+                                            echo '<form method="POST" action="?p=member&sec=usul_buku" style="display:inline" onsubmit="return confirm(\'Yakin ingin menghapus?\')">';
+                                            echo \Volnix\CSRF\CSRF::getHiddenInputString();
+                                            echo '<input type="hidden" name="delete_id" value="' . (int) $usulan['id'] . '">';
+                                            echo '<button type="submit" name="delete_usulan" class="btn btn-danger btn-sm">Delete</button>';
+                                            echo '</form>';
                                         } else {
                                             echo '<span class="text-muted">Tidak dapat diedit atau dihapus</span>';
                                         }

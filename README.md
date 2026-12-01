@@ -1,4 +1,4 @@
-# slims-member-area-card
+# member-area-card-slims
 
 ## Author
 **Name**: Agus Setyawan

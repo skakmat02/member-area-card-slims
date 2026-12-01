@@ -9,6 +9,8 @@ if ($is_member_login == false) {
 
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: same-origin');
 
 $member_q = $dbs->query('SELECT m.member_name, m.member_id, m.member_image, m.member_address, m.member_email, m.inst_name, m.postal_code, m.pin, m.member_phone, m.expire_date, m.register_date, mt.member_type_name FROM member AS m
         LEFT JOIN mst_member_type AS mt ON m.member_type_id=mt.member_type_id
@@ -61,8 +63,12 @@ if (is_dir($membercard_root) && !is_dir($membercard_root.$card_template)) {
         }
     }
 }
-$card_template_file = $membercard_root.$card_template.DS.'membercard.php';
-if (!is_file($card_template_file)) {
+$membercard_root_real = realpath($membercard_root);
+$card_template_file = realpath($membercard_root.$card_template.DS.'membercard.php');
+$valid_template_path = $membercard_root_real !== false
+    && $card_template_file !== false
+    && strpos($card_template_file, $membercard_root_real.DIRECTORY_SEPARATOR) === 0;
+if (!$valid_template_path || !is_file($card_template_file)) {
     http_response_code(500);
     exit('Template kartu anggota "'.htmlspecialchars($requested_template, ENT_QUOTES, 'UTF-8').'" tidak ditemukan atau tidak memiliki membercard.php. Silakan aktifkan kembali desain kartu melalui menu konfigurasi kartu anggota.');
 }

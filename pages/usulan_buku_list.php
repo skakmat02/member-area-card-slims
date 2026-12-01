@@ -37,6 +37,18 @@ if (!$tableCheck || $tableCheck->num_rows === 0) {
 
 /* RECORD OPERATION */
 if (isset($_POST['saveData']) AND $can_read AND $can_write) {
+    if (!simbio_form_maker::isTokenValid()) {
+        utility::jsToastr('Usul Buku', __('Invalid form submission token!'), 'error');
+        utility::writeLogs(
+            $dbs,
+            'staff',
+            $_SESSION['uid'],
+            'system',
+            'Invalid Usul Buku form token, possible CSRF attempt from ' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown')
+        );
+        exit();
+    }
+
     $data = [
         'nama_lengkap' => trim(strip_tags($_POST['nama_lengkap'])),
         'nomor_anggota' => trim(strip_tags($_POST['nomor_anggota'])),
@@ -82,6 +94,18 @@ if (isset($_POST['saveData']) AND $can_read AND $can_write) {
         exit();
     }
 } else if (isset($_POST['itemID']) AND !empty($_POST['itemID']) AND isset($_POST['itemAction']) AND $can_write) {
+    if (!simbio_form_maker::isTokenValid()) {
+        utility::jsToastr('Usul Buku', __('Invalid form submission token!'), 'error');
+        utility::writeLogs(
+            $dbs,
+            'staff',
+            $_SESSION['uid'],
+            'system',
+            'Invalid Usul Buku deletion token, possible CSRF attempt from ' . ($_SERVER['REMOTE_ADDR'] ?? 'unknown')
+        );
+        exit();
+    }
+
     $sql_op = new simbio_dbop($dbs);
     $error_num = 0;
     if (!is_array($_POST['itemID'])) {
