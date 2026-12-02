@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name: Digital Member Card
- * Plugin URI: https://github.com/skakmat02/member_area_card_slims
+ * Plugin URI: https://github.com/skakmat02/member-area-card-slims
  * Description: This plugin show digital card in member area. Modified form plugin Membercard OPAC Drajat Hasan
  * Version: 1.0.0
  * Author: Agus Setyawan
